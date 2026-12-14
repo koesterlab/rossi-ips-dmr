@@ -31,7 +31,7 @@ rule calls_to_vcf:
     threads: 10
     shell:
         """
-        bcftools view --threads {threads} {input} -o {output} 2> {log}
+        bcftools view --threads {threads} {input} -o {output} 2>{log}
         """
 
 

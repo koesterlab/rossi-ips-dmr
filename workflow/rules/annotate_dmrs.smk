@@ -13,8 +13,8 @@ rule download_regulatory_elements:
         release=chromosome_conf["release"],
     shell:
         """
-        wget -O {output}.gz https://ftp.ensembl.org/pub/release-{params.release}/regulation/{params.species}/{params.build}/annotation/{params.species_cap}.{params.build}.regulatory_features.v{params.release}.gff3.gz 2> {log}
-        gzip -d {output}.gz 2>> {log}
+        wget -O {output}.gz https://ftp.ensembl.org/pub/release-{params.release}/regulation/{params.species}/{params.build}/annotation/{params.species_cap}.{params.build}.regulatory_features.v{params.release}.gff3.gz 2>{log}
+        gzip -d {output}.gz 2>>{log}
         """
 
 
@@ -30,7 +30,7 @@ rule annotate_regulatory_elements:
         "../envs/bedtools.yaml"
     shell:
         """
-        bedtools intersect -a {input.metilene} -b {input.gene_annotation} -wa -wb > {output} 2> {log}
+        bedtools intersect -a {input.metilene} -b {input.gene_annotation} -wa -wb >{output} 2>{log}
         """
 
 
@@ -43,8 +43,8 @@ rule add_regulatory_elements_header:
         "logs/add_regulatory_elements_header/{platform}_{caller}_{base}_{group2}.log",
     shell:
         """
-        echo -e "chr\tstart_dmr\tend_dmr\tq-value\tmean_methylation_difference\tnumber_CpGs\tp(MWU)\tp(2DKS)\tmean_g1\tmean_g2\tseqif\tsource\ttype\tstart_feature\tend_feature\tscore\tstrand\tphase\tattributes" > {output} 2> {log}
-        cat {input} >> {output} 2> {log}
+        echo -e "chr\tstart_dmr\tend_dmr\tq-value\tmean_methylation_difference\tnumber_CpGs\tp(MWU)\tp(2DKS)\tmean_g1\tmean_g2\tseqif\tsource\ttype\tstart_feature\tend_feature\tscore\tstrand\tphase\tattributes" >{output} 2>{log}
+        cat {input} >>{output} 2>{log}
         """
 
 

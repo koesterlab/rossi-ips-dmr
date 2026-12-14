@@ -111,6 +111,6 @@ rule top_genes:
         r"""
         # Alle CSVs zeilenweise zusammenführen, Header jeder Datei entfernen
         tail -n +2 {input} \
-        | paste -sd "\t" \
-        > {output}
+            | paste -sd "\t" \
+                >{output}
         """

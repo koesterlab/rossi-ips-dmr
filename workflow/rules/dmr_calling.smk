@@ -17,7 +17,7 @@ rule unpack_metilene:
     shell:
         """
         mkdir -p {output}
-        tar -xzf {input} -C {output} --strip-components=1 2> {log}
+        tar -xzf {input} -C {output} --strip-components=1 2>{log}
         """
 
 

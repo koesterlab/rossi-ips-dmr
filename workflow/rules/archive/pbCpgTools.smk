@@ -7,10 +7,10 @@ rule pb_CpG_download:
         "../logs/pb_CpG_download.log",
     shell:
         """
-        mkdir -p resources/ref_tools/pb-CpG-tools 2> {log}
-        cd resources/ref_tools/pb-CpG-tools 2> {log}
-        wget https://github.com/PacificBiosciences/pb-CpG-tools/releases/download/v2.3.1/pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2> {log}
-        tar -xzf pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2> {log}
+        mkdir -p resources/ref_tools/pb-CpG-tools 2>{log}
+        cd resources/ref_tools/pb-CpG-tools 2>{log}
+        wget https://github.com/PacificBiosciences/pb-CpG-tools/releases/download/v2.3.1/pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2>{log}
+        tar -xzf pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2>{log}
         """
 
 

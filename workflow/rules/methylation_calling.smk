@@ -41,8 +41,8 @@ if not config["use_precomputed_calls"]:
             "../envs/samtools.yaml"
         shell:
             """
-            bcftools query -f '%CHROM\t%POS\t%REF\n' {input} 2> {log} | \
-            awk '{{print $1 "\t" $2-1 "\t" $2-1+length($3)}}' > {output}
+            bcftools query -f '%CHROM\t%POS\t%REF\n' {input} 2>{log} \
+                | awk '{{print $1 "\t" $2-1 "\t" $2-1+length($3)}}' >{output}
             """
 
     rule compute_meth_observations:

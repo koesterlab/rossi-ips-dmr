@@ -14,7 +14,7 @@ rule unzip_rna_new:
     shell:
         """
         mkdir -p {params.outdir}
-        UNZIP_DISABLE_ZIPBOMB_DETECTION=TRUE unzip -o {input} -d {params.outdir} > {log} 2>&1
+        UNZIP_DISABLE_ZIPBOMB_DETECTION=TRUE unzip -o {input} -d {params.outdir} >{log} 2>&1
         """
 
 
