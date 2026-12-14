@@ -4,13 +4,13 @@
 rule download_regulatory_elements:
     output:
         "resources/ref/regulatory_elements.gff3",
+    log:
+        "logs/download_regulatory_elements.log",
     params:
         species=chromosome_conf["species"],
         species_cap=chromosome_conf["species"].capitalize(),
         build=chromosome_conf["build"],
         release=chromosome_conf["release"],
-    log:
-        "logs/download_regulatory_elements.log",
     shell:
         """
         wget -O {output}.gz https://ftp.ensembl.org/pub/release-{params.release}/regulation/{params.species}/{params.build}/annotation/{params.species_cap}.{params.build}.regulatory_features.v{params.release}.gff3.gz 2> {log}
@@ -24,10 +24,10 @@ rule annotate_regulatory_elements:
         gene_annotation="resources/ref/regulatory_elements.gff3",
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/regulatory_elements/regulatory_elements.tsv",
-    conda:
-        "../envs/bedtools.yaml"
     log:
         "logs/annotate_regulatory_elements/{platform}_{caller}_{base}_{group2}.log",
+    conda:
+        "../envs/bedtools.yaml"
     shell:
         """
         bedtools intersect -a {input.metilene} -b {input.gene_annotation} -wa -wb > {output} 2> {log}
@@ -54,10 +54,10 @@ rule postprocess_regulatory_elements:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/regulatory_elements/regulatory_elements_complete.tsv",
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/regulatory_elements/regulatory_elements_postprocessed.tsv",
-    conda:
-        "../envs/python.yaml"
     log:
         "logs/postprocess_regulatory_elements/{platform}_{caller}_{base}_{group2}.log",
+    conda:
+        "../envs/python.yaml"
     script:
         "../scripts/postprocess_regulatory_elements.py"
 
@@ -69,13 +69,13 @@ rule postprocess_regulatory_elements:
 rule get_gene_elements_annotation:
     output:
         "resources/ref/annotation.gtf.gz",
+    log:
+        "logs/get_gene_elements_annotation.log",
+    cache: "omit-software"  # save space and time with between workflow caching (see docs)
     params:
         species=chromosome_conf["species"],
         build=chromosome_conf["build"],
         release=chromosome_conf["release"],
-    log:
-        "logs/get_gene_elements_annotation.log",
-    cache: "omit-software"  # save space and time with between workflow caching (see docs)
     wrapper:
         "v3.3.5/bio/reference/ensembl-annotation"
 
@@ -118,10 +118,10 @@ rule get_ensembl_gene_names_from_dmrs:
         gtf="resources/ref/annotation.gtf.gz",
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/genes_transcripts/{fdr}/ensembl_genes.tsv",
-    conda:
-        "../envs/python.yaml"
     log:
         "logs/get_ensembl_gene_names_from_dmrs/{platform}_{caller}_{base}_{group2}_{fdr}.log",
+    conda:
+        "../envs/python.yaml"
     script:
         "../scripts/gene_names_from_gtf.py"
 
@@ -132,10 +132,10 @@ rule annotate_dmrs_with_ensembl_gene_names:
         genes="results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/genes_transcripts/{fdr}/ensembl_genes.tsv",
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/genes_transcripts/{fdr}/chipseeker_postprocessed.tsv",
-    conda:
-        "../envs/python.yaml"
     log:
         "logs/annotate_dmrs_with_ensembl_gene_names/{platform}_{caller}_{base}_{group2}_{fdr}.log",
+    conda:
+        "../envs/python.yaml"
     script:
         "../scripts/annotate_chipseeker.py"
 
@@ -145,10 +145,10 @@ rule dmr_heatmap:
         chipseeker_tables,
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/heatmaps/{type}.png",
-    conda:
-        "../envs/plot.yaml"
     log:
         "logs/dmr_heatmap/{platform}_{caller}_{base}_{type}.log",
+    conda:
+        "../envs/plot.yaml"
     resources:
         mem_mb=16000,
     params:
@@ -166,9 +166,9 @@ rule datavzrd_annotations:
         directory(
             "results/{platform}/{caller}/base_{base}/dmr_calls/datavzrd-report/{group2}"
         ),
-    params:
-        base_experiment=lambda wildcards: wildcards.base,
     log:
         "logs/datavzrd_annotations/{platform}_{caller}_{base}_{group2}.log",
+    params:
+        base_experiment=lambda wildcards: wildcards.base,
     wrapper:
         "641c90c4da86d4acf2022f347f3c8017334c0f44/utils/datavzrd"

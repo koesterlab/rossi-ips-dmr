@@ -13,9 +13,9 @@ rule plot_expression_to_meth:
                 "FDR": wildcards.fdr,
             },
         ),
-    conda:
-        "../envs/python.yaml"
     log:
         "logs/plot_expression_to_meth/{platform}_{caller}_{annotation}_{fdr}.log",
+    conda:
+        "../envs/python.yaml"
     script:
         "../scripts/plot_expression_to_meth.py"

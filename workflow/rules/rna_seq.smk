@@ -8,9 +8,9 @@ rule unzip_rna_new:
         ),
     log:
         "logs/unzip_rna_new.log",
+    threads: 4
     params:
         outdir=lambda wildcards, output: os.path.dirname(output[0]),
-    threads: 4
     shell:
         """
         mkdir -p {params.outdir}

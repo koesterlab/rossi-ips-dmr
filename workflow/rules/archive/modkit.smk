@@ -6,12 +6,12 @@ rule modkit_compute_methylation:
         genome="resources/genome.fasta",
     output:
         "results/nanopore/{caller}/meth_calling/{sample}/alignments_CpG.combined.bed",
-    conda:
-        "../envs/modkit.yaml"
     log:
         "logs/modkit_compute_methylation/{caller}_{sample}.log",
+    conda:
+        "../envs/modkit.yaml"
     resources:
-        mem_mb=16000
+        mem_mb=16000,
     shell:
         """
         export PATH=$PATH:~/.cargo/bin 2> {log}
