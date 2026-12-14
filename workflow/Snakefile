@@ -3,6 +3,8 @@
 # https://snakemake.readthedocs.io/en/stable/snakefiles/best_practices.html,
 # in particular regarding the standardized folder structure mentioned there.
 
+import os
+
 from snakemake.utils import min_version
 
 min_version("8.13.0")
@@ -36,8 +38,10 @@ include: "rules/expression_to_meth.smk"
 inputflags:
     access.sequential
 
-# if config.samples.tsv does not exist, skip the module
-if exists(config["kallisto_sleuth"]["samples"]):
+# The module reads the sample sheet from the local filesystem, so check locally
+# (snakemake's exists() would look into the default S3 storage instead).
+# If it does not exist yet, only generate it (rule prepare_kallisto_sleuth).
+if os.path.exists(config["kallisto_sleuth"]["samples"]):
 
     module kallisto_sleuth:
         snakefile:
@@ -66,4 +70,4 @@ else:
     rule modified_all:
         default_target: True
         input:
-            config["kallisto_sleuth"]["samples"]
+            local(config["kallisto_sleuth"]["samples"]),

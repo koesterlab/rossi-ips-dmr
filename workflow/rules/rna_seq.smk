@@ -8,11 +8,13 @@ rule unzip_rna_new:
         ),
     log:
         "logs/unzip_rna_new.log",
+    params:
+        outdir=lambda wildcards, output: os.path.dirname(output[0]),
     threads: 4
     shell:
         """
-        mkdir -p $(dirname {output[0]})
-        UNZIP_DISABLE_ZIPBOMB_DETECTION=TRUE unzip -o {input} -d $(dirname {output[0]}) > {log} 2>&1
+        mkdir -p {params.outdir}
+        UNZIP_DISABLE_ZIPBOMB_DETECTION=TRUE unzip -o {input} -d {params.outdir} > {log} 2>&1
         """
 
 
@@ -36,8 +38,9 @@ rule prepare_kallisto_sleuth:
             accession=config["rna_accessions_new"],
         ),
     output:
-        samples="config/samples.tsv",
-        units="config/units.tsv",
+        # Local, because the kallisto-sleuth module reads them at parse time
+        samples=local("config/samples.tsv"),
+        units=local("config/units.tsv"),
     log:
         "logs/prepare_kallisto_sleuth.log",
     conda:
@@ -51,42 +54,6 @@ rule prepare_kallisto_sleuth:
 # ---------------------------------------------------------------------------
 # Compare differential methylation (DMRs) to differential expression
 # ---------------------------------------------------------------------------
-
-
-def short_layer(layer):
-    """Germ layer name as used in the diffexp model names, e.g. "ectoderm" -> "ecto"."""
-    return layer.removesuffix("derm")
-
-
-def diffexp_models(wildcards):
-    """
-    For each non-base layer, return the configured sleuth model comparing it to
-    the base, together with the sign needed to orient its effect sizes as
-    "layer vs. base". Only one direction of each contrast is defined in the
-    config; if it is "base vs. layer", the effect sizes have to be flipped.
-    """
-    models = config["kallisto_sleuth"]["diffexp"]["models"]
-    dataset = wildcards.rna_data.removeprefix("rna_")
-    base = short_layer(wildcards.base)
-    result = []
-    for layer in map(short_layer, get_non_base_layers(wildcards.base)):
-        model = f"{layer}_vs_{base}_{dataset}"
-        if model in models:
-            result.append((model, 1))
-        else:
-            result.append((f"{base}_vs_{layer}_{dataset}", -1))
-    return result
-
-
-def diffexp_tables(wildcards):
-    return [
-        f"results/tables/diffexp/{model}.genes-representative.diffexp_postprocessed.tsv"
-        for model, _ in diffexp_models(wildcards)
-    ]
-
-
-def diffexp_signs(wildcards):
-    return [sign for _, sign in diffexp_models(wildcards)]
 
 
 rule compare_dmr_to_diffexp_no_tfs:

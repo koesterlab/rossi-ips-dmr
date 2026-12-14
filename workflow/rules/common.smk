@@ -90,3 +90,39 @@ def all_input(wildcards):
 
     # Remove duplicate targets, they only slow down the DAG construction
     return list(dict.fromkeys(wanted_input))
+
+
+def short_layer(layer):
+    """Germ layer name as used in the diffexp model names, e.g. "ectoderm" -> "ecto"."""
+    return layer.removesuffix("derm")
+
+
+def diffexp_models(wildcards):
+    """
+    For each non-base layer, return the configured sleuth model comparing it to
+    the base, together with the sign needed to orient its effect sizes as
+    "layer vs. base". Only one direction of each contrast is defined in the
+    config; if it is "base vs. layer", the effect sizes have to be flipped.
+    """
+    models = config["kallisto_sleuth"]["diffexp"]["models"]
+    dataset = wildcards.rna_data.removeprefix("rna_")
+    base = short_layer(wildcards.base)
+    result = []
+    for layer in map(short_layer, get_non_base_layers(wildcards.base)):
+        model = f"{layer}_vs_{base}_{dataset}"
+        if model in models:
+            result.append((model, 1))
+        else:
+            result.append((f"{base}_vs_{layer}_{dataset}", -1))
+    return result
+
+
+def diffexp_tables(wildcards):
+    return [
+        f"results/tables/diffexp/{model}.genes-representative.diffexp_postprocessed.tsv"
+        for model, _ in diffexp_models(wildcards)
+    ]
+
+
+def diffexp_signs(wildcards):
+    return [sign for _, sign in diffexp_models(wildcards)]
