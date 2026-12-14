@@ -2,7 +2,15 @@ chromosome_conf = config["resources"]["ref"]
 
 ALL_GERM_LAYERS = ["psc", "endoderm", "mesoderm", "ectoderm"]
 ACTIVE_BASE_COMP = ["psc"]
-ANNOTATION_TYPES = ["distal_intergenic", "promoter", "intron", "exon", "3_utr", "5_utr", "unfiltered"]
+ANNOTATION_TYPES = [
+    "distal_intergenic",
+    "promoter",
+    "intron",
+    "exon",
+    "3_utr",
+    "5_utr",
+    "unfiltered",
+]
 
 # Constraining wildcards keeps the DAG construction fast: without them, generic
 # patterns (e.g. "{bcf}.bcf.csi") match nearly every path and Snakemake has to
@@ -19,8 +27,6 @@ ANNOTATION_TYPES = ["distal_intergenic", "promoter", "intron", "exon", "3_utr", 
 #     rna_data="rna_old|rna_new",
 #     annotation_type="|".join(ANNOTATION_TYPES),
 #     plot_type="pdf|png|svg|html",
-
-
 
 
 def get_non_base_layers(base):

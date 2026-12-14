@@ -47,18 +47,18 @@ rule fgsea_dmr_vs_diffexp:
         significant="results/{platform}/{caller}/base_{base}/{rna_data}/rna_seq_comp/{germ_layer}-sig-gene-sets-{annotation_type}-{func}.tsv",
         plot="results/{platform}/{caller}/base_{base}/{rna_data}/rna_seq_comp/{germ_layer}-table-plot-{annotation_type}-{func}.pdf",
         plot_collapsed="results/{platform}/{caller}/base_{base}/{rna_data}/rna_seq_comp/{germ_layer}-collapsed_pathways.table-plot-{annotation_type}-{func}.pdf",
+    log:
+        "logs/fgsea_dmr_vs_diffexp/{platform}_{caller}_{base}_{rna_data}_{germ_layer}_{annotation_type}_{func}.log",
     wildcard_constraints:
         germ_layer=FGSEA_GERM_LAYERS,
+    conda:
+        enrichment_env
+    threads: 25
     params:
         bioc_species_pkg=bioc_species_pkg,
         gene_set_fdr=config["fgsea"]["fdr_gene_set"],
         eps=config["fgsea"]["eps"],
         germ_layer=lambda wildcards: wildcards.germ_layer,
-    conda:
-        enrichment_env
-    log:
-        "logs/fgsea_dmr_vs_diffexp/{platform}_{caller}_{base}_{rna_data}_{germ_layer}_{annotation_type}_{func}.log",
-    threads: 25
     script:
         "../scripts/fgsea.R"
 
@@ -81,9 +81,9 @@ rule fgsea_datavzrd:
                 "func": func_to_names[wildcards.func],
             },
         ),
-    wildcard_constraints:
-        germ_layer=FGSEA_GERM_LAYERS,
     log:
         "logs/fgsea_datavzrd/{platform}_{caller}_{base}_{rna_data}_{germ_layer}_{annotation_type}_{func}.log",
+    wildcard_constraints:
+        germ_layer=FGSEA_GERM_LAYERS,
     wrapper:
         "v9.4.1/utils/datavzrd"

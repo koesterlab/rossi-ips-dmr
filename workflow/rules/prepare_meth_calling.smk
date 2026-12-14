@@ -1,14 +1,14 @@
 rule get_genome:
     output:
         "resources/genome.fasta",
+    log:
+        "logs/get_genome.log",
+    cache: "omit-software"  # save space and time with between workflow caching (see docs)
     params:
         species=chromosome_conf["species"],
         datatype=chromosome_conf["datatype"],
         build=chromosome_conf["build"],
         release=chromosome_conf["release"],
-    log:
-        "logs/get_genome.log",
-    cache: "omit-software"  # save space and time with between workflow caching (see docs)
     wrapper:
         "v2.3.2/bio/reference/ensembl-sequence"
 
@@ -32,14 +32,13 @@ rule index_alignment:
         "resources/{platform}/{bam}.bam",
     output:
         "resources/{platform}/{bam}.bam.bai",
+    log:
+        "logs/index_alignment/{platform}/{bam}.log",
     conda:
         "../envs/samtools.yaml"
     threads: 10
-    log:
-        "logs/index_alignment/{platform}/{bam}.log",
     shell:
         "samtools index -@ {threads} {input} 2> {log}"
-
 
 
 if not config["use_precomputed_calls"]:

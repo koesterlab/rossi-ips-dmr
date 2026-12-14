@@ -13,9 +13,9 @@ rule methreg:
         meth_official="results/methreg_data/dna.met.chr21.rda",
     output:
         "results/{platform}/{caller}/methreg/methreg_results.parquet",
-    conda:
-        "../envs/methreg.yaml"
     log:
         "logs/methreg/{platform}_{caller}.log",
+    conda:
+        "../envs/methreg.yaml"
     script:
         "../scripts/methreg.R"

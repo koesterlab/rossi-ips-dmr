@@ -26,14 +26,15 @@ rule metilene_input:
         "results/{platform}/{caller}/meth_calling/calls_{fdr}.parquet",
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/{fdr}/metilene_input.txt",
+    log:
+        "logs/metilene_input/{platform}_{caller}_{base}_{group2}_{fdr}.log",
     conda:
         "../envs/python.yaml"
     resources:
         mem_mb=32000,
-    log:
-        "logs/metilene_input/{platform}_{caller}_{base}_{group2}_{fdr}.log",
     script:
         "../scripts/metilene_input.py"
+
 
 # Output cols:
 # | chr | start | stop | q-value | mean methylation difference | #CpGs | p (MWU) | p (2D KS) | mean g1 | mean g2 |
@@ -42,11 +43,11 @@ rule call_metilene:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/{fdr}/metilene_input.txt",
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/{fdr}/metilene_output.bed",
+    log:
+        "logs/call_metilene/{platform}_{caller}_{base}_{group2}_{fdr}.log",
     conda:
         "../envs/metilene.yaml"
     threads: 4
-    log:
-        "logs/call_metilene/{platform}_{caller}_{base}_{group2}_{fdr}.log",
     shell:
         "metilene -d 0.01 -t {threads} -m 10 -a {wildcards.group2} -b {wildcards.base} {input} > {output} 2> {log}"
 
@@ -65,10 +66,10 @@ rule focus_dmrs:
         ),
     output:
         "results/{platform}/{caller}/base_{base}/dmr_calls/{germ_layer}/{fdr}/metilene_output_focused.bed",
-    conda:
-        "../envs/bedtools.yaml"
     log:
         "logs/focus_dmrs/{platform}_{caller}_base_{base}_{germ_layer}_{fdr}.log",
+    conda:
+        "../envs/bedtools.yaml"
     script:
         "../scripts/focus_dmrs.py"
 
@@ -80,10 +81,10 @@ rule metilene_plots:
     output:
         bed="results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/plots/dmr_qval.0.05.bedgraph",
         pdf="results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/plots/dmr_qval.0.05.pdf",
-    conda:
-        "../envs/metilene.yaml"
     log:
         "logs/metilene_plots/{platform}_{caller}_{base}_{group2}.log",
+    conda:
+        "../envs/metilene.yaml"
     shell:
         # Group order must match the metilene call above (-a group2 -b base).
         "perl {input.met}/metilene_output.pl -q {input.met_out} -o $(dirname {output.bed})/dmr -a {wildcards.group2} -b {wildcards.base} 2> {log}"

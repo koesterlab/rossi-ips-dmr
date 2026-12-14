@@ -11,12 +11,12 @@ rule pluripotency_score_all:
                 "Type": "biomarker methylation",
             },
         ),
+    log:
+        "logs/pluripotency_score_all/{platform}_{caller}_{plot_type}.log",
     conda:
         "../envs/python.yaml"
     resources:
         mem_mb=16000,
-    log:
-        "logs/pluripotency_score_all/{platform}_{caller}_{plot_type}.log",
     script:
         "../scripts/pluripotency_score_all_heatmap.py"
 
@@ -41,10 +41,10 @@ rule dmr_scatter_comparison:
                 "Type": "platform comparison",
             },
         ),
-    conda:
-        "../envs/python.yaml"
     log:
         "logs/dmr_scatter_comparison/{plot_type}.log",
+    conda:
+        "../envs/python.yaml"
     resources:
         mem_mb=16000,
     script:
@@ -60,10 +60,10 @@ rule concatenate_figure:
         ],
     output:
         "results/platforms_combined/varlo/plots_paper/concatenated.{plot_type}",
-    conda:
-        "../envs/fitz.yaml"
     log:
         "logs/concatenate_figure/{plot_type}.log",
+    conda:
+        "../envs/fitz.yaml"
     resources:
         mem_mb=4000,
     script:

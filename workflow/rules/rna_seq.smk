@@ -21,10 +21,10 @@ rule rna_bam_to_fastq_rna_new:
         bam="resources/rna_seq_new/bams/{barcode}.bam",
     output:
         fq="resources/rna_seq_new/fastqs/{barcode}.fastq.gz",
-    conda:
-        "../envs/samtools.yaml"
     log:
         "logs/bam_to_fastq/{barcode}.log",
+    conda:
+        "../envs/samtools.yaml"
     shell:
         "samtools fastq {input.bam} 2> {log} | gzip > {output.fq}"
 
@@ -38,12 +38,12 @@ rule prepare_kallisto_sleuth:
     output:
         samples="config/samples.tsv",
         units="config/units.tsv",
+    log:
+        "logs/prepare_kallisto_sleuth.log",
     conda:
         "../envs/python.yaml"
     params:
         labels_new=config["rna_accessions_new"],
-    log:
-        "logs/prepare_kallisto_sleuth.log",
     script:
         "../scripts/prepare_kallisto_sleuth.py"
 
@@ -109,16 +109,15 @@ rule compare_dmr_to_diffexp_no_tfs:
             },
         ),
         val_genes="results/{platform}/{caller}/base_{base}/{rna_data}/val_genes_{annotation_type}.tsv",
+    log:
+        "logs/compare_dmr_to_diffexp_no_tfs/{platform}_{caller}_{base}_{rna_data}_{annotation_type}.log",
     conda:
         "../envs/python.yaml"
     params:
         diffexp_signs=diffexp_signs,
         non_base_layers=lambda wildcards: get_non_base_layers(wildcards.base),
-    log:
-        "logs/compare_dmr_to_diffexp_no_tfs/{platform}_{caller}_{base}_{rna_data}_{annotation_type}.log",
     script:
         "../scripts/compare_dmr_to_diffexp_no_tfs.py"
-
 
 
 rule datavzrd_dmr_vs_diffexp_no_tfs:
@@ -141,9 +140,9 @@ rule view_val_genes:
         config=workflow.source_path("../resources/val_genes.rds"),
     output:
         tsv="resources/rna_seq/val_genes.tsv",
-    conda:
-        "../envs/human_annotation.yaml"
     log:
         "logs/val_genes/val_genes.log",
+    conda:
+        "../envs/human_annotation.yaml"
     script:
         "../scripts/view_val_genes.R"
