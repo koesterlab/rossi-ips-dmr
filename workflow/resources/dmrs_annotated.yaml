@@ -114,11 +114,6 @@ views:
           link-to-url:
             Ensembl:
               url: "https://www.ensembl.org/Homo_sapiens/regulatory_elements/Summary?fdb=funcgen;r=7:50781435-50784400;rf={ID}"
-        source:
-          plot:
-            heatmap:
-              scale: ordinal
-              color-scheme: tableau20
         extended_start:
           display-mode: hidden
         extended_end:
