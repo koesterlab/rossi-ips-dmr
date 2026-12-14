@@ -1,223 +1,216 @@
-
 scattergather:
     split_candidates=config["scatter_items"],
 
 
-rule find_candidates:
+if not config["use_precomputed_calls"]:
+
+    rule find_candidates:
+        input:
+            fasta="resources/genome.fasta",
+        output:
+            "resources/candidates/candidates.bcf",
+        log:
+            "logs/varlociraptor/find_candidates.log",
+        conda:
+            "../envs/varlociraptor.yaml"
+        shell:
+            "varlociraptor methylation-candidates {input.fasta} {output} --motifs CG 2> {log}"
+
+    rule split_candidates:
+        input:
+            "resources/candidates/candidates.bcf",
+        output:
+            scatter.split_candidates(
+                "resources/candidates/candidates_{scatteritem}.bcf"
+            ),
+        log:
+            "logs/varlociraptor/split_candidates.log",
+        conda:
+            "../envs/rbt.yaml"
+        shell:
+            "rbt vcf-split {input} {output} 2> {log}"
+
+    rule candidates_to_bed:
+        input:
+            "resources/candidates/candidates_{scatteritem}.bcf",
+        output:
+            "resources/candidates/candidates_{scatteritem}.bed",
+        log:
+            "logs/varlociraptor/candidates_to_bed/{scatteritem}.log",
+        conda:
+            "../envs/samtools.yaml"
+        shell:
+            """
+            bcftools query -f '%CHROM\t%POS\t%REF\n' {input} 2>{log} \
+                | awk '{{print $1 "\t" $2-1 "\t" $2-1+length($3)}}' >{output}
+            """
+
+    rule compute_meth_observations:
+        input:
+            genome="resources/genome.fasta",
+            genome_index="resources/genome.fasta.fai",
+            alignments="resources/{platform}/{germ_layer}/alignment_{scatteritem}.bam",
+            alignments_index="resources/{platform}/{germ_layer}/alignment_{scatteritem}.bam.bai",
+            candidates="resources/candidates/candidates_{scatteritem}.bcf",
+        output:
+            "results/{platform}/varlo/meth_calling/{germ_layer}/normal_{scatteritem}.bcf",
+        log:
+            "logs/varlociraptor/compute_meth_observations/{platform}_{germ_layer}_{scatteritem}.log",
+        conda:
+            "../envs/varlociraptor.yaml"
+        shell:
+            "varlociraptor preprocess variants {input.genome} --candidates {input.candidates} "
+            "--bam {input.alignments} --methylation-read-type annotated --max-depth 1000 "
+            "> {output} 2> {log}"
+
+    rule call_methylation_single:
+        input:
+            preprocess_obs="results/{platform}/varlo/meth_calling/{germ_layer}/normal_{scatteritem}.bcf",
+            scenario=workflow.source_path("../resources/scenarios/scenario.yaml"),
+        output:
+            "results/{platform}/varlo/meth_calling/{germ_layer}/calls_{scatteritem}.bcf",
+        log:
+            "logs/call_methylation_single/{platform}_{germ_layer}_{scatteritem}.log",
+        wildcard_constraints:
+            platform="pacbio|nanopore",
+        conda:
+            "../envs/varlociraptor.yaml"
+        shell:
+            "varlociraptor call variants generic --scenario {input.scenario} "
+            "--obs normal={input.preprocess_obs} > {output} 2> {log}"
+
+    # Joint calling of PacBio and Nanopore observations.
+    rule call_methylation:
+        input:
+            pb="results/pacbio/varlo/meth_calling/{germ_layer}/normal_{scatteritem}.bcf",
+            np="results/nanopore/varlo/meth_calling/{germ_layer}/normal_{scatteritem}.bcf",
+            scenario=workflow.source_path("../resources/scenarios/scenario_common.yaml"),
+        output:
+            "results/platforms_combined/varlo/meth_calling/{germ_layer}/calls_{scatteritem}.bcf",
+        log:
+            "logs/varlociraptor/compute_meth_together/{germ_layer}_{scatteritem}.log",
+        conda:
+            "../envs/varlociraptor.yaml"
+        resources:
+            mem_mb=128000,
+        shell:
+            "varlociraptor call variants generic --scenario {input.scenario} "
+            "--obs pacbio={input.pb} nanopore={input.np} > {output} 2> {log}"
+
+    # Control the FDR separately for PRESENT and ABSENT calls; both sets are
+    # merged again afterwards.
+    rule filter_calls:
+        input:
+            "results/{platform}/varlo/meth_calling/{germ_layer}/calls_{scatteritem}.bcf",
+        output:
+            "results/{platform}/varlo/meth_calling/{germ_layer}/{fdr}/calls_{scatteritem}.filtered_{event}.bcf",
+        log:
+            "logs/varlociraptor/filter_calls/{platform}_{germ_layer}_{scatteritem}_{fdr}_{event}.log",
+        wildcard_constraints:
+            event="absent|present",
+        conda:
+            "../envs/varlociraptor.yaml"
+        params:
+            event=lambda wildcards: wildcards.event.upper(),
+        shell:
+            "varlociraptor filter-calls control-fdr --mode local-smart {input} "
+            "--events {params.event} --fdr {wildcards.fdr} > {output} 2> {log}"
+
+    rule concatenate_filtered_calls:
+        input:
+            absent="results/{platform}/varlo/meth_calling/{germ_layer}/{fdr}/calls_{scatteritem}.filtered_absent.bcf",
+            absent_index="results/{platform}/varlo/meth_calling/{germ_layer}/{fdr}/calls_{scatteritem}.filtered_absent.bcf.csi",
+            present="results/{platform}/varlo/meth_calling/{germ_layer}/{fdr}/calls_{scatteritem}.filtered_present.bcf",
+            present_index="results/{platform}/varlo/meth_calling/{germ_layer}/{fdr}/calls_{scatteritem}.filtered_present.bcf.csi",
+        output:
+            "results/{platform}/varlo/meth_calling/{germ_layer}/{fdr}/calls_{scatteritem}.filtered.bcf",
+        log:
+            "logs/varlociraptor/concatenate_filtered_calls/{platform}_{germ_layer}_{scatteritem}_{fdr}.log",
+        conda:
+            "../envs/samtools.yaml"
+        shell:
+            # Remove records that occur in both files
+            "(bcftools concat -a {input.absent} {input.present} | "
+            "bcftools norm -d exact -o {output}) 2> {log}"
+
+    rule gather_calls:
+        input:
+            gather.split_candidates(
+                "results/{{platform}}/varlo/meth_calling/{{germ_layer}}/{{fdr}}/calls_{scatteritem}.filtered.bcf"
+            ),
+        output:
+            "results/{platform}/varlo/meth_calling/{germ_layer}/varlo_{fdr}.bcf",
+        log:
+            "logs/varlociraptor/gather_calls/{platform}_{germ_layer}_{fdr}.log",
+        conda:
+            "../envs/samtools.yaml"
+        shell:
+            "bcftools concat {input} -o {output} 2> {log}"
+
+
+rule index_bcf:
     input:
-        fasta="resources/genome.fasta",
+        "{bcf}.bcf",
     output:
-        "resources/candidates/candidates.bcf",
+        "{bcf}.bcf.csi",
     log:
-        "logs/varlociraptor/find_candidates.log",
+        "logs/index_bcf/{bcf}.log",
     conda:
-        "../envs/varlociraptor.yaml"
+        "../envs/samtools.yaml"
     shell:
-        """
-        varlociraptor methylation-candidates {input.fasta} {output} --motifs CG 2> {log}
-        """
+        "bcftools index -c {input} 2> {log}"
 
 
-rule split_candidates:
+rule prepare_wsabi:
     input:
-        "resources/candidates/candidates.bcf",
+        "results/{platform}/varlo/meth_calling/{germ_layer}/varlo_0.05.bcf",
     output:
-        scatter.split_candidates("resources/candidates/candidates_{scatteritem}.bcf"),
+        report(
+            "results/wsabi/{platform}_{germ_layer}.tsv.gz",
+            caption="../report/wsabi.rst",
+            category="WSABI CpG methylation",
+            subcategory=lambda wildcards: wildcards.platform,
+            labels=lambda wildcards: {
+                "layer": wildcards.germ_layer,
+            },
+        ),
     log:
-        "logs/varlociraptor/split_candidates.log",
-    conda:
-        "../envs/rbt.yaml"
-    shell:
-        "rbt vcf-split {input} {output} 2> {log}"
-
-
-# We want to extract only the important reads from the bam file. Since the candidates span more than one chromosome we cant just use the normal samtools view -b
-rule candidates_to_bed:
-    input:
-        "resources/candidates/candidates_{scatteritem}.bcf",
-    output:
-        "resources/candidates/candidates_{scatteritem}.bed",
-    log:
-        "logs/varlociraptor/candidates_to_bed/{scatteritem}.log",
+        "logs/varlociraptor/prepare_wsabi/{platform}_{germ_layer}.log",
     conda:
         "../envs/pysam.yaml"
     script:
-        "../scripts/candidates_to_bed.py"
+        "../scripts/bcf_to_wsabi_tsv.py"
 
-
-rule compute_meth_observations:
-    input:
-        genome="resources/genome.fasta",
-        genomeIndex="resources/genome.fasta.fai",
-        # alignments="resources/{platform}/meth_calling/{sample}.bam",
-        alignments="resources/{platform}/{sample}/alignment_{scatteritem}.bam",
-        alignments_index="resources/{platform}/{sample}/alignment_{scatteritem}.bam.bai",
-        # alignments_index="resources/{platform}/meth_calling/{sample}.bam.bai",
-        candidates="resources/candidates/candidates_{scatteritem}.bcf",
-    output:
-        "results/{platform}/varlo/meth_calling/{sample}/normal_{scatteritem}.bcf",
-    conda:
-        "../envs/varlociraptor.yaml"
-    log:
-        "logs/varlociraptor/compute_meth_observations/{platform}_{sample}_{scatteritem}.log",
-    shell:
-        """
-        varlociraptor preprocess variants {input.genome} --candidates {input.candidates} --bam {input.alignments}  --methylation-read-type annotated --max-depth 1000 > {output} 2> {log}
-        """
-
-
-# rule call_methylation_single:
-# input:
-#     varlo_path="resources/tools/varlociraptor",
-#     preprocess_obs="results/{platform}/varlo/meth_calling/{sample}/normal_{scatteritem}.bcf",
-#     scenario="resources/scenario.yaml",
-# output:
-#     "results/{platform}/varlo/meth_calling/{sample}/calls_{scatteritem}.bcf",
-# conda:
-#     "../envs/varlociraptor.yaml"
-# shell:
-#     """
-#     cd {input.varlo_path}
-#     cargo run --release -- call variants --omit-strand-bias generic --scenario {input.scenario} --obs normal={input.preprocess_obs} > {output}
-#     """
-
-
-# rule call_methylation_together:
-#     input:
-#         varlo_path="resources/tools/varlociraptor",
-#         pb_psc="results/pacbio/varlo/meth_calling/psc/normal_{scatteritem}.bcf",
-#         pb_ecto="results/pacbio/varlo/meth_calling/ectoderm/normal_{scatteritem}.bcf",
-#         pb_endo="results/pacbio/varlo/meth_calling/endoderm/normal_{scatteritem}.bcf",
-#         pb_meso="results/pacbio/varlo/meth_calling/mesoderm/normal_{scatteritem}.bcf",
-#         np_psc="results/nanopore/varlo/meth_calling/psc/normal_{scatteritem}.bcf",
-#         np_ecto="results/nanopore/varlo/meth_calling/ectoderm/normal_{scatteritem}.bcf",
-#         np_endo="results/nanopore/varlo/meth_calling/endoderm/normal_{scatteritem}.bcf",
-#         np_meso="results/nanopore/varlo/meth_calling/mesoderm/normal_{scatteritem}.bcf",
-#         scenario="resources/scenario.yaml",
-#     output:
-#         "results/platforms_combined/varlo/meth_calling/cell_lines_combined/calls_{scatteritem}.bcf",
-#     conda:
-#         "../envs/varlociraptor.yaml"
-#     log:
-#         "logs/compute_meth_together_{scatteritem}.log",
-#     resources:
-#         mem_mb=128000,
-#     shell:
-#         """
-#         cd {input.varlo_path}
-#         cargo run --release -- call variants --omit-strand-bias generic --scenario {input.scenario} \
-#             --obs psc_pacbio={input.pb_psc} meso_pacbio={input.pb_meso} endo_pacbio={input.pb_endo} ecto_pacbio={input.pb_ecto} \
-#             psc_nanopore={input.np_psc} meso_nanopore={input.np_meso} endo_nanopore={input.np_endo} ecto_nanopore={input.np_ecto}  > {output} 2> {log}
-#         """
-
-rule call_methylation:
-    input:
-        pb="results/pacbio/varlo/meth_calling/{sample}/normal_{scatteritem}.bcf",
-        np="results/nanopore/varlo/meth_calling/{sample}/normal_{scatteritem}.bcf",
-        scenario="resources/scenarios/scenario_common.yaml",
-    output:
-        "results/platforms_combined/varlo/meth_calling/{sample}/calls_{scatteritem}.bcf",
-    conda:
-        "../envs/varlociraptor.yaml"
-    log:
-        "logs/varlociraptor/compute_meth_together/{sample}_{scatteritem}.log",
-    resources:
-        mem_mb=128000,
-    shell:
-        """
-        varlociraptor call variants generic --scenario {input.scenario} \
-            --obs pacbio={input.pb}  nanopore={input.np}   > {output} 2> {log}
-        """
-
-
-
-# # TODO: Reactivate, right now it deletes too much data
-# rule filter_calls:
-#     input:
-#         calls="results/{platform}/varlo/meth_calling/{sample}/calls_{scatteritem}.bcf",
-#         varlo_path="resources/tools/varlociraptor",
-#     output:
-#         "results/{platform}/varlo/meth_calling/{sample}/calls_{scatteritem}.filtered.bcf",
-#     conda:
-#         "../envs/varlociraptor.yaml"
-#     params:
-#         event="PRESENT",
-#     shell:
-#         """
-#         PIPELINE_PATH=$(pwd)
-#         cd {input.varlo_path}
-#         cargo run --release -- filter-calls control-fdr --mode local-smart {input.calls} --events {params.event} --fdr 1 > {output}
-#         """
-
-
-rule calls_to_vcf:
-    input:
-        "results/{platform}/varlo/meth_calling/{sample}/calls_{scatteritem}.bcf",
-    output:
-        "results/{platform}/varlo/meth_calling/{sample}/calls_{scatteritem}.vcf",
-    conda:
-        "../envs/samtools.yaml"
-    threads: 10
-    log:
-        "logs/varlociraptor/calls_to_vcf/{platform}_{sample}_{scatteritem}.log"
-    shell:
-        """
-        bcftools view --threads {threads} {input} -o {output} 2> {log}
-        """
-
-
-rule gather_calls:
-    input:
-        gather.split_candidates(
-            "results/{{platform}}/varlo/meth_calling/{{sample}}/calls_{scatteritem}.bcf"
-        ),
-    output:
-        "results/{platform}/varlo/meth_calling/{sample}/varlo.bcf",
-    conda:
-        "../envs/samtools.yaml"
-    log:
-        "logs/varlociraptor/gather_calls/{platform}_{sample}.log",
-    shell:
-        """
-        bcftools concat  {input} -o {output} 2> {log}
-        """
-
-
-rule index_varlo_bcf:
-    input:
-        "results/{platform}/varlo/meth_calling/{sample}/varlo.bcf"
-    output:
-        "results/{platform}/varlo/meth_calling/{sample}/varlo.bcf.csi"
-    conda:
-        "../envs/samtools.yaml"
-    shell:
-        """
-        bcftools index -c {input}
-        """
 
 rule df_from_calls:
     input:
-        undifferentiated="results/{platform}/{caller}/meth_calling/psc/{caller}.bcf",
-        undifferentiated_index="results/{platform}/{caller}/meth_calling/psc/{caller}.bcf.csi",
-        meso="results/{platform}/{caller}/meth_calling/mesoderm/{caller}.bcf",
-        meso_index="results/{platform}/{caller}/meth_calling/mesoderm/{caller}.bcf.csi",
-        endo="results/{platform}/{caller}/meth_calling/endoderm/{caller}.bcf",
-        endo_index="results/{platform}/{caller}/meth_calling/endoderm/{caller}.bcf.csi",
-        ecto="results/{platform}/{caller}/meth_calling/ectoderm/{caller}.bcf",
-        ecto_index="results/{platform}/{caller}/meth_calling/ectoderm/{caller}.bcf.csi",
-        # "results/{platform}/{caller}/meth_calling/{group}/calls.vcf",
+        # One call file per germ layer, named by layer, e.g. "psc"
+        **{
+            layer: f"results/{{platform}}/{{caller}}/meth_calling/{layer}/{{caller}}_{{fdr}}.bcf"
+            for layer in ALL_GERM_LAYERS
+        },
     output:
-        "results/{platform}/{caller}/meth_calling/calls.parquet",
+        "results/{platform}/{caller}/meth_calling/calls_{fdr}.parquet",
+    log:
+        "logs/varlociraptor/df_from_calls/{platform}_{caller}_{fdr}.log",
     conda:
         "../envs/pysam.yaml"
-    log:
-        "logs/varlociraptor/df_from_calls/{platform}_{caller}.log"
     resources:
-        mem_mb=64000,
-    params:
-        meth_caller=lambda wildcards: wildcards.caller,
-        prob_pres_threshhold=config["prob_pres_threshold"],
-        prob_abs_threshhold=config["prob_abs_threshold"],
-        alpha=config["alpha"],
+        mem_mb=32000,
     script:
         "../scripts/df_from_calls.py"
+
+
+rule annotate_methylation:
+    input:
+        methylation="results/{platform}/{caller}/meth_calling/calls_{fdr}.parquet",
+        txdb="resources/ref/txdb.db",
+        txnames="resources/ref/txnames.rds",
+    output:
+        chipseeker="results/{platform}/{caller}/meth_calling/chipseeker_{fdr}.tsv",
+    log:
+        "logs/annotate_methylation/{platform}_{caller}_{fdr}.log",
+    conda:
+        "../envs/chipseeker.yaml"
+    script:
+        "../scripts/chipseeker_methylation.R"

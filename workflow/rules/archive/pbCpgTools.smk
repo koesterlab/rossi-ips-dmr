@@ -7,10 +7,10 @@ rule pb_CpG_download:
         "../logs/pb_CpG_download.log",
     shell:
         """
-        mkdir -p resources/ref_tools/pb-CpG-tools 2> {log}
-        cd resources/ref_tools/pb-CpG-tools 2> {log}
-        wget https://github.com/PacificBiosciences/pb-CpG-tools/releases/download/v2.3.1/pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2> {log}
-        tar -xzf pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2> {log}
+        mkdir -p resources/ref_tools/pb-CpG-tools 2>{log}
+        cd resources/ref_tools/pb-CpG-tools 2>{log}
+        wget https://github.com/PacificBiosciences/pb-CpG-tools/releases/download/v2.3.1/pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2>{log}
+        tar -xzf pb-CpG-tools-v2.3.1-x86_64-unknown-linux-gnu.tar.gz 2>{log}
         """
 
 
@@ -23,13 +23,13 @@ rule pb_CpG_compute_methylation:
         genome="resources/genome.fasta",
     output:
         "results/pacbio/pb_CpG_tools/meth_calling/{sample}/alignments_CpG.combined.bed",
+    log:
+        "logs/pb_CpG_compute_methylation/{sample}.log",
+    threads: 8
     params:
         prefix=lambda wildcards, input, output: os.path.splitext(output[0])[0].replace(
             ".combined", ""
         ),
-    threads: 8
-    log:
-        "logs/pb_CpG_compute_methylation/{sample}.log",
     shell:
         "{input.runner} --bam {input.alignment} --output-prefix {params.prefix} --model {input.model} --threads {threads} 2> {log}"
 
@@ -37,7 +37,6 @@ rule pb_CpG_compute_methylation:
 rule pb_CpG_rename_output:
     input:
         "results/pacbio/pb_CpG_tools/meth_calling/{sample}/alignments_CpG.combined.bed",
-
         # "results/pacbio/pb_CpG_tools/{protocol}/result_files/alignments_CpG.combined.bed",
     output:
         "results/pacbio/pb_CpG_tools/meth_calling/{sample}/pb_CpG_tools.vcf",

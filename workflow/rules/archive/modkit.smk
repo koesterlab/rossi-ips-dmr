@@ -6,17 +6,17 @@ rule modkit_compute_methylation:
         genome="resources/genome.fasta",
     output:
         "results/nanopore/{caller}/meth_calling/{sample}/alignments_CpG.combined.bed",
-    conda:
-        "../envs/modkit.yaml"
     log:
         "logs/modkit_compute_methylation/{caller}_{sample}.log",
+    conda:
+        "../envs/modkit.yaml"
     resources:
-        mem_mb=16000
+        mem_mb=16000,
     shell:
         """
-        export PATH=$PATH:~/.cargo/bin 2> {log}
-        export PATH=$PATH:/homes/aprinz/.cargo/bin 2> {log}
-        modkit pileup {input.alignment} {output} --cpg --ref {input.genome} --force-allow-implicit --combine-strands --log-filepath {log} 2> {log}
+        export PATH=$PATH:~/.cargo/bin 2>{log}
+        export PATH=$PATH:/homes/aprinz/.cargo/bin 2>{log}
+        modkit pileup {input.alignment} {output} --cpg --ref {input.genome} --force-allow-implicit --combine-strands --log-filepath {log} 2>{log}
         """
 
 

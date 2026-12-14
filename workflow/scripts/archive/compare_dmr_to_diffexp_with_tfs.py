@@ -1,5 +1,9 @@
-import polars as pl
+import sys
+
 import altair as alt
+import polars as pl
+
+sys.stderr = open(snakemake.log[0], "w", buffering=1)
 
 pl.Config.set_tbl_rows(10)
 pl.Config.set_tbl_cols(300)
@@ -27,13 +31,12 @@ def plot(df, effect_col, gene_col, output_path):
             y=f"{effect_col}:Q",
             size=alt.Size(
                 "qval_combined:Q",
-                title="max(qval1, qval2)",
+                title="min(qDMR, qDGE)",
                 scale=alt.Scale(range=[30, 1]),
             ),
             tooltip=[
                 f"{gene_col}",
                 "diffexp",
-                # "mean_methylation_difference",
                 "qval_combined",
                 "qval_diffexp",
                 "qval_dmr",
@@ -42,7 +45,7 @@ def plot(df, effect_col, gene_col, output_path):
             opacity=alt.Opacity(
                 "qval_combined:Q",
                 scale=alt.Scale(range=[1, 0.1]),
-                title="max(qval1, qval2)",
+                title="min(qDMR, qDGE)",
             ),
         )
         .add_params(layer_select)
@@ -59,7 +62,8 @@ tf_df = pl.read_csv(snakemake.input.tf_list, separator=",", null_values="NA")
 
 ###################### Plot only transcription factors #####################
 
-# The merge ext_gene and source to get all transcription factors of our analysis. We get a new target column, but not all targets are in the comparison df, therefore not every tf has an incfluence. This table gets quite big since every tf can have multiple targets and everz target becomes a new row.
+# Join on the TF name to get all TFs of our analysis with their targets. Every
+# TF-target pair becomes a separate row, so this table gets quite big.
 tf_df = comparison_df.join(
     tf_df,
     left_on="ext_gene",
@@ -67,13 +71,12 @@ tf_df = comparison_df.join(
     how="inner",
 ).rename({"ext_gene": "tfs"})
 
-# Keep only rows where the target gene is in the comparison df. This way we lose all targets not included in the diffexp/dmr analysis.
-ext_genes = comparison_df.select(pl.col("ext_gene").unique()).to_series().to_list()
-tf_df = tf_df.filter(pl.col("target").is_in(ext_genes))
-# plot(tf_df, "mean_methylation_difference", "tfs", snakemake.output[0])
+# Keep only targets that are part of the diffexp/DMR analysis.
+tf_df = tf_df.filter(pl.col("target").is_in(comparison_df["ext_gene"].unique()))
 
 
-# We often have multiple DMRs per transcription factor. To sum over all DMRs influencing a target gene, we first need to aggregate the DMRs per tf
+# A TF often has multiple DMRs; aggregate them per TF before summing over all
+# TFs influencing a target gene.
 tf_df = tf_df.group_by("tfs", "germ_layer", "target", "weight").agg(
     pl.col("mean_methylation_difference").mean(),
     pl.col("qval_dmr").max(),
@@ -85,7 +88,6 @@ tf_df.write_csv(snakemake.output["focus_tfs"], separator="\t")
 # Compute the sum of mean methylation differences of all influencing tfs per target gene and germ layer
 tf_effects_per_target = tf_df.group_by("target", "germ_layer").agg(
     (pl.col("weight") * pl.col("mean_methylation_difference"))
-    # (pl.col("mean_methylation_difference"))
     .sum()
     .alias("tf_sum_mean_methylation_difference"),
     pl.col("tfs").unique().sort().str.join(","),
@@ -110,24 +112,15 @@ comparison_with_tf = comparison_with_tf.with_columns(
     pl.col("tf_sum_mean_methylation_difference").is_not_null().alias("is_tf_target")
 )
 
-diffexp_min, diffexp_max, meth_diff_min, meth_diff_max = comparison_with_tf.select(
-    pl.col("diffexp").min().alias("x_min"),
-    pl.col("diffexp").max().alias("x_max"),
-    pl.col("mean_methylation_difference_tf_adjusted").min().alias("y_min"),
-    pl.col("mean_methylation_difference_tf_adjusted").max().alias("y_max"),
+# Symmetric axis ranges around 0; methylation differences are scaled to the
+# diffexp range so that both axes contribute equally to the distances below.
+diffexp_max, meth_diff_max = comparison_with_tf.select(
+    pl.col("diffexp").abs().max(),
+    pl.col("mean_methylation_difference_tf_adjusted").abs().max(),
 ).row(0)
-(
-    diffexp_min,
-    diffexp_max,
-) = -max(abs(diffexp_min), abs(diffexp_max)), max(abs(diffexp_min), abs(diffexp_max))
-(meth_diff_min, meth_diff_max) = (
-    -max(abs(meth_diff_min), abs(meth_diff_max)),
-    max(abs(meth_diff_min), abs(meth_diff_max)),
-)
-meth_diff_max_scaled, meth_diff_min_scaled = (
-    meth_diff_max * diffexp_max,
-    meth_diff_min * diffexp_max,
-)
+diffexp_min = -diffexp_max
+meth_diff_max_scaled = meth_diff_max * diffexp_max
+meth_diff_min_scaled = -meth_diff_max_scaled
 
 max_dist = ((diffexp_max) ** 2 + meth_diff_max_scaled**2) ** 0.5
 
@@ -162,7 +155,6 @@ comparison_with_tf = (
         .alias("ranked_meth_diffexp")
     )
     .sort(pl.col("ranked_meth_diffexp").abs(), descending=True)
-    # .sort("methylation_diff_x_diffexp", descending=False)
     .select(
         [
             "ext_gene",
@@ -179,12 +171,10 @@ comparison_with_tf = (
             "mean_methylation_difference_tf_adjusted",
             "tfs",
             "is_tf_target",
-            # "methylation_diff_x_diffexp",
             "ranked_meth_diffexp",
         ]
     )
-    .rename({"mean_methylation_difference": "mean_methylation_difference_original"})
-    .with_row_count("row_id")
+    .with_row_index("row_id")
 )
 
 plot(
@@ -193,7 +183,7 @@ plot(
     "ext_gene",
     snakemake.output["plot"],
 )
-# Are there any inf or NA values in the qval_combined column?
+# Missing q-values (gene only present in one of both analyses) count as not significant
 comparison_with_tf = comparison_with_tf.with_columns(
     pl.col("qval_combined").fill_null(1.0).fill_nan(1.0)
 )

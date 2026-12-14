@@ -12,16 +12,11 @@ library("data.table")
 # snakemake@params[["covariate"]]
 source(snakemake@input[["common_src"]])
 germ_layer <- snakemake@params[["germ_layer"]]
-print(germ_layer)
 if (germ_layer == "all") {
-
-  print("Using all samples for fgsea")
+  message("Using all germ layers for fgsea")
 } else {
-  print(str_c("Using only samples of germ layer ", germ_layer, " for fgsea"))
-
+  message("Using only germ layer ", germ_layer, " for fgsea")
 }
-
-print(utils::head(read_tsv(snakemake@input[["diffexp_vs_dmrs_promoter"]]), n = 5))
 
 gene_sets <- gmtPathways(snakemake@input[["gene_sets"]])
 diffexp <- read_tsv(snakemake@input[["diffexp_vs_dmrs_promoter"]]) %>%
@@ -31,33 +26,21 @@ diffexp <- read_tsv(snakemake@input[["diffexp_vs_dmrs_promoter"]]) %>%
                   mutate(
                     ext_gene = str_to_upper(ext_gene),
                     qval = pmax(qval_diffexp, qval_dmr, na.rm = TRUE),
-                    pval = pmax(pval_diffexp, pval_dmr, na.rm = TRUE),
-                    # ranked_meth_diffexp = case_when(
-                    #     sign(mean_methylation_difference) == sign(diffexp) ~ mean_methylation_difference * diffexp * 0.5,
-                    #     sign(mean_methylation_difference) >= 0 ~ mean_methylation_difference * diffexp * -1,
-                    #     TRUE ~ mean_methylation_difference * diffexp
-                    # )                          
-                   ) %>%
-                    # resolve multiple occurences of the same ext_gene, usually
-                  # meaning that several ENSEMBLE genes map to the same gene
-                  # symbol -- so we may loose resolution here, as long as gene
+                    pval = pmax(pval_diffexp, pval_dmr, na.rm = TRUE)
+                  ) %>%
+                  # resolve multiple occurrences of the same ext_gene, usually
+                  # meaning that several Ensembl genes map to the same gene
+                  # symbol -- so we may lose resolution here, as long as gene
                   # symbols are used
-
                   group_by(ext_gene) %>%
                     filter( qval == min(qval, na.rm = TRUE) ) %>%
                     filter( pval == min(pval, na.rm = TRUE) ) %>%
-                    # for the case of min(qval) == 1 and min(pval) == 1, we
-                    # need something else to select a unique entry per gene
-                    # filter( mean_obs == max(mean_obs, na.rm = TRUE) ) %>%
-                    # mutate(target_id = str_c(target_id, collapse=",")) %>%
                     mutate(ens_gene = str_c(ens_gene, collapse=",")) %>%
                   distinct()
 
-
-
-
-# signed_pi <- get_prefix_col("signed_pi_value", colnames(diffexp))
-signed_pi = "ranked_meth_diffexp"
+# Genes are ranked by the combined methylation/expression score computed in
+# compare_dmr_to_diffexp_with_tfs.py
+signed_pi <- "ranked_meth_diffexp"
 
 ranked_genes <- diffexp %>%
                   dplyr::select(ext_gene, !!signed_pi) %>%
@@ -69,8 +52,6 @@ rank_ties <- enframe(ranked_genes) %>%
                filter(dup == TRUE) %>%
                dplyr::select(ext_gene = name, !!signed_pi := value)
 write_tsv(rank_ties, snakemake@output[["rank_ties"]])
-
-# print(gene_sets)
 
 fgsea_res <- fgsea(pathways = gene_sets,
                     stats = ranked_genes,
@@ -150,7 +131,6 @@ if ( (fgsea_res %>% count() %>% pull(n)) == 0 ) {
 
 # select significant pathways
 top_pathways <- fgsea_res %>% arrange(padj) %>% head(n=100) %>% filter(padj <= snakemake@params[["gene_set_fdr"]]) %>% arrange(-NES) %>% pull(pathway)
-# top_pathways <- fgsea_res %>% arrange(padj) %>% arrange(-NES) %>% pull(pathway)
 selected_gene_sets <- gene_sets[top_pathways]
 
 height = .7 * (length(selected_gene_sets) + 2)

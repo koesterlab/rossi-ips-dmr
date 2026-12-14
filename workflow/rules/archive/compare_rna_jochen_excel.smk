@@ -3,10 +3,10 @@ rule filter_rna_seq:
         rna_seq="resources/rna_seq/rna_seq.xlsx",
     output:
         rna_seq_filtered="resources/rna_seq/rna_seq_filtered_computed.xlsx",
-    conda:
-        "../envs/filter_rna.yaml"
     log:
         "logs/filter_rna_seq.log",
+    conda:
+        "../envs/filter_rna.yaml"
     script:
         "../scripts/filter_rna_seq.py"
 
@@ -40,12 +40,12 @@ rule rna_seq:
                 "experiment 2": wildcards.group2,
             },
         ),
-    params:
-        germ_layer=lambda wildcards: wildcards.group2,
-    conda:
-        "../envs/plot_rna.yaml"
     log:
         "logs/rna_seq/{platform}_{caller}_{group2}.log",
+    conda:
+        "../envs/plot_rna.yaml"
+    params:
+        germ_layer=lambda wildcards: wildcards.group2,
     script:
         "../scripts/compare_rna_seq.py"
 
@@ -67,10 +67,10 @@ rule rna_seq_annotations:
                 "type": "table",
             },
         ),
-    params:
-        base_experiment=lambda wildcards: config["ref_sample"],
     log:
         "logs/rna_seq_annotations/{platform}_{caller}_{group2}.log",
+    params:
+        base_experiment=lambda wildcards: config["ref_sample"],
     wrapper:
         "641c90c4da86d4acf2022f347f3c8017334c0f44/utils/datavzrd"
 
@@ -88,13 +88,13 @@ rule compare_diffexp_jochen_dmrs:
         #     category="DiffExp-Methylation Comparison",
         #     subcategory=lambda wildcards: f"{wildcards.platform} - {wildcards.caller} - {wildcards.group2}",
         # ),
+    log:
+        "logs/compare_diffexp_jochen_dmrs/{platform}_{caller}_{group2}.log",
+    conda:
+        "../envs/plot_rna.yaml"
     params:
         germ_layer=lambda wildcards: wildcards.group2,
         top_n_genes=10,
-    conda:
-        "../envs/plot_rna.yaml"
-    log:
-        "logs/compare_diffexp_jochen_dmrs/{platform}_{caller}_{group2}.log",
     script:
         "../scripts/compare_diffexp_jochen_dmrs.py"
 
@@ -111,6 +111,6 @@ rule top_genes:
         r"""
         # Alle CSVs zeilenweise zusammenführen, Header jeder Datei entfernen
         tail -n +2 {input} \
-        | paste -sd "\t" \
-        > {output}
+            | paste -sd "\t" \
+                >{output}
         """

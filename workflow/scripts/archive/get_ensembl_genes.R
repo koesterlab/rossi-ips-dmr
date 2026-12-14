@@ -30,27 +30,26 @@ rounds <- 0
 while (class(mart)[[1]] != "Mart") {
   mart <- tryCatch(
     {
-      if (mart == "www") rounds <- rounds + 1 
+      if (mart == "www") rounds <- rounds + 1
         withTimeout({
           biomaRt::useEnsembl(
             biomart = "ENSEMBL_MART_ENSEMBL",
             dataset = paste0(snakemake@params[["species"]], "_gene_ensembl"),
             mirror = mart
           )
-        }, timeout = 60, onTimeout = "error")
-      
+        }, timeout = 600, onTimeout = "error")
+
     },
     error = function(e) {
-      if (rounds >= 3) {
+      if (rounds >= 5) {
         stop(paste("All Ensembl mirrors tried,", rounds, "rounds. No success. Last error:", e$message))
       }
       mart <- switch(mart,
-        useast = "uswest",
-        uswest = "asia",
-        asia = "www",
-        www = {
-          Sys.sleep(30)
-          "useast"
+        useast = "useast",
+        asia   = "asia",
+        www    = {
+          Sys.sleep(100) # Wartezeit erhöhen, damit der Server sich beruhigt
+          "www"
         }
       )
     }
@@ -70,7 +69,7 @@ gene_info <- tryCatch({
       values = unique(data$transcriptId),
       mart = mart
     )
-  }, timeout = 3600, onTimeout = "error")
+  }, timeout = 5000, onTimeout = "error")
 
 }, error = function(e) {
   stop(paste("Error in getBM():", e$message))
@@ -83,4 +82,3 @@ print("Writing output file...")
 write.table(gene_info, file = snakemake@output[[1]], sep = "\t", row.names = FALSE, quote = FALSE)
 
 print("Script completed.")
-

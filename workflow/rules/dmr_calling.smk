@@ -1,20 +1,15 @@
-
-
 rule download_metilene:
     output:
-        temp("resources/tools/metilene_v02-8.tar.gz"),
+        temp("resources/tools/metilene_v02-9.tar.gz"),
     log:
         "logs/download_metilene.log",
     shell:
-        """
-        mkdir -p $(dirname {output})
-        wget -O {output} http://www.bioinf.uni-leipzig.de/Software/metilene/metilene_v02-9.tar.gz 2> {log}
-        """
+        "wget -O {output} http://www.bioinf.uni-leipzig.de/Software/metilene/metilene_v02-9.tar.gz 2> {log}"
 
 
 rule unpack_metilene:
     input:
-        "resources/tools/metilene_v02-8.tar.gz",
+        "resources/tools/metilene_v02-9.tar.gz",
     output:
         directory("resources/tools/metilene"),
     log:
@@ -22,60 +17,59 @@ rule unpack_metilene:
     shell:
         """
         mkdir -p {output}
-        tar -xzf {input} -C {output} --strip-components=1 2> {log}
+        tar -xzf {input} -C {output} --strip-components=1 2>{log}
         """
 
 
 rule metilene_input:
     input:
-        "results/{platform}/{caller}/meth_calling/calls.parquet",
+        "results/{platform}/{caller}/meth_calling/calls_{fdr}.parquet",
     output:
-        "results/{platform}/{caller}/dmr_calls/{group2}/metilene_input.txt",
-    params:
-        group2=lambda wildcards: wildcards.group2,
+        "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/{fdr}/metilene_input.txt",
+    log:
+        "logs/metilene_input/{platform}_{caller}_{base}_{group2}_{fdr}.log",
     conda:
         "../envs/python.yaml"
     resources:
         mem_mb=32000,
-    log:
-        "logs/metilene_input/{platform}_{caller}_{group2}.log",
     script:
         "../scripts/metilene_input.py"
 
 
+# Output cols:
 # | chr | start | stop | q-value | mean methylation difference | #CpGs | p (MWU) | p (2D KS) | mean g1 | mean g2 |
 rule call_metilene:
     input:
-        "results/{platform}/{caller}/dmr_calls/{group2}/metilene_input.txt",
+        "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/{fdr}/metilene_input.txt",
     output:
-        "results/{platform}/{caller}/dmr_calls/{group2}/metilene_output.bed",
+        "results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/{fdr}/metilene_output.bed",
+    log:
+        "logs/call_metilene/{platform}_{caller}_{base}_{group2}_{fdr}.log",
     conda:
         "../envs/metilene.yaml"
-    params:
-        base_exp_number=config["ref_sample"],
-    log:
-        "logs/call_metilene/{platform}_{caller}_{group2}.log",
+    threads: 4
     shell:
-        """
-        metilene -d 0.01 -t {threads} -c 2 -m 10 -a {wildcards.group2} -b {params.base_exp_number} {input} > {output} 2> {log}
-        """
+        "metilene -d 0.01 -t {threads} -m 10 -a {wildcards.group2} -b {wildcards.base} {input} > {output} 2> {log}"
 
 
 rule focus_dmrs:
+    """Keep only DMRs of {germ_layer} that do not overlap DMRs of the other three non-base layers."""
     input:
-        ecto="results/{platform}/{caller}/dmr_calls/ectoderm/metilene_output.bed",
-        meso="results/{platform}/{caller}/dmr_calls/mesoderm/metilene_output.bed",
-        endo="results/{platform}/{caller}/dmr_calls/endoderm/metilene_output.bed",
+        this="results/{platform}/{caller}/base_{base}/dmr_calls/{germ_layer}/{fdr}/metilene_output.bed",
+        others=lambda wildcards: expand(
+            "results/{{platform}}/{{caller}}/base_{{base}}/dmr_calls/{layer}/{{fdr}}/metilene_output.bed",
+            layer=[
+                layer
+                for layer in get_non_base_layers(wildcards.base)
+                if layer != wildcards.germ_layer
+            ],
+        ),
     output:
-        ecto="results/{platform}/{caller}/dmr_calls/ectoderm/metilene_output_focused.bed",
-        meso="results/{platform}/{caller}/dmr_calls/mesoderm/metilene_output_focused.bed",
-        endo="results/{platform}/{caller}/dmr_calls/endoderm/metilene_output_focused.bed",
+        "results/{platform}/{caller}/base_{base}/dmr_calls/{germ_layer}/{fdr}/metilene_output_focused.bed",
+    log:
+        "logs/focus_dmrs/{platform}_{caller}_base_{base}_{germ_layer}_{fdr}.log",
     conda:
         "../envs/bedtools.yaml"
-    log:
-        "logs/focus_dmrs/{platform}_{caller}.log",
-    params:
-        meth_threshold=config["meth_threshold"],
     script:
         "../scripts/focus_dmrs.py"
 
@@ -83,31 +77,14 @@ rule focus_dmrs:
 rule metilene_plots:
     input:
         met="resources/tools/metilene",
-        met_out="results/{platform}/{caller}/dmr_calls/{group2}/metilene_output_focused.bed",
+        met_out="results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/0.05/metilene_output_focused.bed",
     output:
-        bed="results/{platform}/{caller}/dmr_calls/{group2}/plots/dmr_qval.0.05.bedgraph",
-        pdf=report(
-            "results/{platform}/{caller}/dmr_calls/{group2}/plots/dmr_qval.0.05.pdf",
-            caption="../report/metilene_plots.rst",
-            category="DMR plots",
-            subcategory=lambda wildcards: f"Metilene: {wildcards.platform} - {wildcards.caller}",
-            labels=lambda wildcards: {
-                "experiment 1": config["ref_sample"],
-                "experiment 2": wildcards.group2,
-            },
-        ),
+        bed="results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/plots/dmr_qval.0.05.bedgraph",
+        pdf="results/{platform}/{caller}/base_{base}/dmr_calls/{group2}/plots/dmr_qval.0.05.pdf",
+    log:
+        "logs/metilene_plots/{platform}_{caller}_{base}_{group2}.log",
     conda:
         "../envs/metilene.yaml"
-    params:
-        path_prefix=lambda wildcards: f"results/{wildcards.platform}/{wildcards.caller}/dmr_calls/{wildcards.group2}/plots/dmr",
-        sample=lambda wildcards: {wildcards.group2.split("-")[0]},
-        base_exp_number=config["ref_sample"],
-    log:
-        "logs/metilene_plots/{platform}_{caller}_{group2}.log",
     shell:
-        """
-        PARENT_DIR=$(dirname {output.bed})/dmr
-        echo {params.base_exp_number}
-        echo $PARENT_DIR
-        perl {input.met}/metilene_output.pl -q {input.met_out} -o $PARENT_DIR -a {params.base_exp_number} -b {wildcards.group2} 2> {log}
-        """
+        # Group order must match the metilene call above (-a group2 -b base).
+        "perl {input.met}/metilene_output.pl -q {input.met_out} -o $(dirname {output.bed})/dmr -a {wildcards.group2} -b {wildcards.base} 2> {log}"

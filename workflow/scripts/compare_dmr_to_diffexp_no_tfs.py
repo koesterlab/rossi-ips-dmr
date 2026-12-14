@@ -6,10 +6,15 @@ import polars as pl
 sys.stderr = open(snakemake.log[0], "w", buffering=1)
 
 pl.Config.set_tbl_rows(10)
-pl.Config.set_tbl_cols(30)
+pl.Config.set_tbl_cols(100)
 
+LAYER_COLORS = {
+    "endoderm": "#D81B60",
+    "mesoderm": "#1E88E5",
+    "ectoderm": "#FFC107",
+}
 
-filename_to_name = {
+ANNOTATION_TYPE_NAMES = {
     "distal_intergenic": "Distal Intergenic",
     "promoter": "Promoter",
     "intron": "Intron",
@@ -18,261 +23,299 @@ filename_to_name = {
     "5_utr": "5' UTR",
     "downstream": "Downstream",
 }
-annotation_type = filename_to_name.get(snakemake.params.get("annotation_type", None))
+annotation_type = ANNOTATION_TYPE_NAMES.get(
+    snakemake.wildcards.annotation_type, "unfiltered"
+)
+non_base_layers: list[str] = snakemake.params["non_base_layers"]
+diffexp_inputs = snakemake.input.diffexp
+# Direction of diffexp depends on the order of conditions in the model name.
+# If the requested direction doesn't match how the model is named in the
+# config, the table is still returned as defined in the config, but its
+# diffexp values need to be multiplied by -1 to match the requested direction.
+diffexp_signs = snakemake.params["diffexp_signs"]
+# DMR tables, ordered like non_base_layers
+layer_inputs = snakemake.input.dmrs
+
+DMR_COLUMNS = [
+    "ext_gene",
+    "transcriptId",
+    "ens_gene",
+    "annotation_type",
+    "mean_methylation_difference",
+    "absolute_signed_pi_val",
+    "qval_dmr",
+    "pval_dmr",
+    "chr",
+    "start_dmr",
+    "end_dmr",
+    "germ_layer",
+]
+
+DIFFEXP_COLUMNS = [
+    "ext_gene",
+    "ens_gene",
+    "target_id",
+    "qval_diffexp",
+    "pval_diffexp",
+    "diffexp",
+    "diffexp_se",
+    "signed_pi_col",
+    "germ_layer",
+]
 
 
 def read_dmrs(path: str, layer: str) -> pl.DataFrame:
-    return pl.read_csv(
-        path,
-        separator="\t",
-        schema_overrides={"chr": pl.Utf8},
-        null_values="NA",
-    ).with_columns(pl.lit(layer).alias("germ_layer"))
-
-
-diffexp = snakemake.input.diffexp
-ectoderm = snakemake.input.ectoderm
-endoderm = snakemake.input.endoderm
-mesoderm = snakemake.input.mesoderm
-
-
-diffexp_df = pl.read_csv(diffexp, separator="\t", null_values="NA").rename(
-    {
-        "qval": "qval_diffexp",
-        "pval": "pval_diffexp",
-    }
-)
-
-ectoderm_df = read_dmrs(ectoderm, "ectoderm")
-endoderm_df = read_dmrs(endoderm, "endoderm")
-mesoderm_df = read_dmrs(mesoderm, "mesoderm")
-dmrs_df = (
-    pl.concat(
-        [
-            ectoderm_df,
-            endoderm_df,
-            mesoderm_df,
-        ]
+    """Load one germ layer's DMR table and tag it with its layer name."""
+    return (
+        pl.read_csv(
+            path,
+            separator="\t",
+            schema_overrides={"chr": pl.Utf8},
+            null_values="NA",
+        )
+        .rename({"qval": "qval_dmr", "pval": "pval_dmr"})
+        .with_columns(germ_layer=pl.lit(layer))
+        # Not filtered by annotation_type here: find_val_genes() needs the
+        # unfiltered table to check candidate genes against all annotations.
+        .select(DMR_COLUMNS)
     )
-    .unique()
-    .rename(
-        {
-            "qval": "qval_dmr",
-            "pval": "pval_dmr",
-        }
+
+
+def read_diffexp(path: str, layer: str, sign: int) -> pl.DataFrame:
+    """
+    Load one germ layer's differential expression table, tag it with its
+    layer name, and flip the sign of its effect-size columns if `sign == -1`
+    """
+    df = pl.read_csv(path, separator="\t", null_values="NA")
+
+    # There is only one column mathing for each column under interest.
+    effect_col = next(
+        c for c in df.columns if c.startswith("b_") and c.endswith(("-", "+"))
     )
-)
+    signed_pi_col = next(
+        c for c in df.columns if c.startswith("signed_pi") and c.endswith(("-", "+"))
+    )
+    se_col = next(c for c in df.columns if c.endswith("_se"))
+
+    return (
+        df.rename({"qval": "qval_diffexp", "pval": "pval_diffexp"})
+        .with_columns(
+            diffexp=pl.col(effect_col) * sign,
+            signed_pi_col=pl.col(signed_pi_col) * sign,
+            diffexp_se=pl.col(se_col),
+            germ_layer=pl.lit(layer),
+        )
+        .select(DIFFEXP_COLUMNS)
+    )
 
 
-common_df = diffexp_df.join(dmrs_df, on="ext_gene", how="inner").drop_nulls(
-    [
-        "mean_methylation_difference",
+def write_val_genes_table(
+    combined_df: pl.DataFrame,
+) -> None:
+    """Write the per-validation-gene stats table, keeping unmatched validation genes with null stats."""
+    output_columns = [
+        "val_gene",
+        "ext_gene",
         "qval_diffexp",
-        "qval_dmr",
         "pval_diffexp",
+        "diffexp",
+        "diffexp_se",
+        "qval_dmr",
         "pval_dmr",
+        "mean_methylation_difference",
+        "germ_layer",
+        "annotation_type",
     ]
-)
+    combined_df.drop_nulls("val_gene").select(output_columns).write_csv(
+        snakemake.output["val_genes"], separator="\t"
+    )
 
 
-common_df = (
-    common_df.filter(pl.col("annotation_type") == annotation_type)
-    .with_columns(
-        (pl.max_horizontal(pl.col("qval_diffexp"), pl.col("qval_dmr"))).alias(
-            "qval_combined"
+def add_val_genes(combined_df: pl.DataFrame) -> pl.DataFrame:
+    """
+    For each ext_gene in combined_df, look up whether it matches a known
+    validation gene (or one of its synonyms), and add that match as a new
+    `val_gene` column. No rows are removed or deduplicated; if ext_gene
+    matches multiple validation genes, combined_df gains one row per match.
+    """
+    val_genes = pl.read_csv(
+        snakemake.input["val_genes"], separator="\t", null_values="NA"
+    )
+
+    # Explode "LFS1,P53,TP53" into three rows (one synonym per row), so each
+    # synonym can be matched against ext_gene with a plain equality join
+    val_gene_synonyms = (
+        val_genes.with_columns(pl.col("synonyms").str.split(","))
+        .explode("synonyms")
+        .rename({"synonyms": "synonym"})
+    )
+
+    combined_df = combined_df.join(
+        val_gene_synonyms,
+        left_on="ext_gene",
+        right_on="synonym",
+        how="left",
+    )
+    write_val_genes_table(combined_df)
+
+    return combined_df
+
+
+def plot_df(
+    df: pl.DataFrame,
+    x_domain: list[float],
+    y_domain: list[float],
+    title: str,
+) -> alt.Chart:
+    """Scatter plot of diffexp vs. methylation difference, with a regression line and validation gene labels."""
+    layer_select = alt.selection_point(
+        fields=["germ_layer"], bind="legend", name="Germ Layer"
+    )
+    qval_slider = alt.param(
+        name="qval_min",
+        value=0.05,
+        bind=alt.binding_range(min=0, max=1, step=0.01, name="q-value: "),
+    )
+    color = alt.condition(
+        layer_select,
+        alt.Color(
+            "germ_layer:N",
+            title="Germ Layer",
+            scale=alt.Scale(
+                domain=(d := sorted(LAYER_COLORS.keys())),
+                range=[LAYER_COLORS[l] for l in d],
+            ),
+            legend=None if annotation_type == "unfiltered" else alt.Legend(),
+        ),
+        alt.value("lightgray"),
+    )
+    tooltip_cols = [
+        "ext_gene",
+        "diffexp",
+        "mean_methylation_difference",
+        "qval_combined",
+        "qval_dmr",
+        "qval_diffexp",
+    ]
+
+    pearson_r = layer_df.filter(pl.col("qval_combined") <= 0.05).select(
+        pl.corr("diffexp", "mean_methylation_difference")
+    ).item()
+    base = alt.Chart(
+        df.to_pandas(),
+        title=alt.Title(text=" ", subtitle=f"N = {len(df)}, Pearson = {pearson_r:.3f}", fontSize=1, subtitleFontSize=14),
+    ).transform_filter(
+        alt.datum.qval_combined <= qval_slider
+    )
+    points = (
+        base.mark_point(filled=True)
+        .add_params(layer_select, qval_slider)
+        .encode(
+            x=alt.X(
+                "diffexp:Q",
+                scale=alt.Scale(domain=x_domain),
+                title="Differential expression value" if annotation_type == "unfiltered" else None,
+                axis=alt.Axis(titleFontSize=12),
+            ),
+            y=alt.Y(
+                "mean_methylation_difference:Q",
+                scale=alt.Scale(domain=y_domain),
+                title="DMR value" if df["germ_layer"].unique()[0] == "ectoderm"else "     ",
+                axis=alt.Axis(titleFontSize=12),
+            ),
+            size=alt.Size(
+                "qval_combined:Q", title="q-value", scale=alt.Scale(range=[50, 1])
+            ),
+            opacity=alt.Opacity(
+                "qval_combined:Q", scale=alt.Scale(range=[0.8, 0]), title="q-value", legend=None if annotation_type == "unfiltered" else alt.Legend()
+            ),
+            color=color,
+            tooltip=tooltip_cols,
+        )
+    ).properties(
+        width=200,
+        height=200,
+    )
+
+    regression_line = (
+        base.transform_regression("diffexp", "mean_methylation_difference")
+        .mark_line(size=2, color="#05AA8F")
+        .encode(x="diffexp:Q", y="mean_methylation_difference:Q")
+    )
+
+    val_gene_labels = (
+        base.transform_filter(alt.datum.val_gene != None)
+        .transform_filter(layer_select)
+        .mark_text(
+            align="center",
+            # dx=3,
+            dy=-5,
+            # fontWeight="bold",
+            fontSize=6,
+            color="black",
+            # stroke="white",
+            # strokeWidth=1,
+        )
+        .encode(
+            x="diffexp:Q",
+            y="mean_methylation_difference:Q",
+            text="val_gene:N",
         )
     )
+
+    return points + regression_line + val_gene_labels
+
+
+diffexp_df = pl.concat(
+    read_diffexp(path, layer, sign)
+    for path, layer, sign in zip(diffexp_inputs, non_base_layers, diffexp_signs)
+)
+dmrs_df = pl.concat(
+    read_dmrs(path, layer) for path, layer in zip(layer_inputs, non_base_layers)
+)
+
+combined_df = (
+    diffexp_df.join(dmrs_df, on=["ext_gene", "germ_layer"], how="outer")
     .with_columns(
-        (pl.max_horizontal(pl.col("pval_diffexp"), pl.col("pval_dmr"))).alias(
-            "pval_combined"
-        )
+        pl.coalesce("ext_gene", "ext_gene_right").alias("ext_gene"),
+        pl.coalesce("germ_layer", "germ_layer_right").alias("germ_layer"),
+    )
+    .drop("ext_gene_right", "germ_layer_right")
+    .with_columns(
+        qval_combined=pl.min_horizontal("qval_diffexp", "qval_dmr"),
+        pval_combined=pl.min_horizontal("pval_diffexp", "pval_dmr"),
     )
 )
 
+combined_df = add_val_genes(combined_df)
+if annotation_type != "unfiltered":
+    combined_df = combined_df.filter(
+        pl.col("annotation_type") == annotation_type
+    ).drop_nulls(subset=pl.exclude("val_gene"))
 
-common_df = common_df.with_columns(
-    pl.when(pl.col("germ_layer") == "ectoderm")
-    .then(pl.col("b_conditionectoderm"))
-    .when(pl.col("germ_layer") == "endoderm")
-    .then(pl.col("b_conditionendoderm"))
-    .when(pl.col("germ_layer") == "mesoderm")
-    .then(pl.col("b_conditionmesoderm"))
-    .otherwise(None)
-    .alias("diffexp")
-).with_columns(
-    pl.when(pl.col("germ_layer") == "ectoderm")
-    .then(pl.col("b_conditionectoderm_se"))
-    .when(pl.col("germ_layer") == "endoderm")
-    .then(pl.col("b_conditionendoderm_se"))
-    .when(pl.col("germ_layer") == "mesoderm")
-    .then(pl.col("b_conditionmesoderm_se"))
-    .otherwise(None)
-    .alias("diffexp_se")
-)
-common_df = common_df.filter(pl.col("diffexp").is_not_null())
-
-print(common_df.head(6))
-common_df = common_df.group_by(
-    [c for c in common_df.columns if c not in ["ens_gene", "target_id", "mane"]]
-).agg(pl.col("ens_gene").first().alias("ens_gene"))
-print(common_df.head(6))
-
-x_domain = [
-    common_df["diffexp"].min(),
-    common_df["diffexp"].max(),
-]
-
+# We want to have the same scale for all plots so we compute the domain here and not in the plotting function.
+x_domain = [combined_df["diffexp"].min(), combined_df["diffexp"].max()]
 y_domain = [
-    common_df["mean_methylation_difference"].min(),
-    common_df["mean_methylation_difference"].max(),
+    combined_df["mean_methylation_difference"].min(),
+    combined_df["mean_methylation_difference"].max(),
 ]
+# charts = [plot_df(combined_df, x_domain, y_domain, "All Layers", {"y": True})]
+charts = []
+for layer in sorted(combined_df["germ_layer"].unique()):
+    layer_df = combined_df.filter(pl.col("germ_layer") == layer)
+
+    charts.append(plot_df(layer_df, x_domain, y_domain, layer))
+alt.concat(*charts, columns=3).save(snakemake.output.dmr_diffexp)
 
 
-layer_select = alt.selection_point(
-    fields=["germ_layer"], bind="legend", name="Germ Layer"
-)
-
-# Slider-Parameter für qval
-qval_slider = alt.param(
-    name="qval_max",
-    value=0.5,  # Startwert
-    bind=alt.binding_range(min=0, max=1, step=0.01, name="max qval: "),
-)
-
-
-color = alt.condition(
-    layer_select,
-    alt.Color(
-        "germ_layer:N",
-        title="Germ Layer",
-        scale=alt.Scale(scheme="category10"),
-    ),
-    alt.value("lightgray"),
-)
-
-# common_df = common_df.filter(pl.col("qval_combined") <= 0.5)
-
-chart = (
-    alt.Chart(common_df.to_pandas())
-    .transform_filter(alt.datum.qval_combined <= qval_slider)
-    .mark_point(filled=True)
-    .encode(
-        x=alt.X("diffexp:Q", scale=alt.Scale(domain=x_domain)),
-        y=alt.Y("mean_methylation_difference:Q", scale=alt.Scale(domain=y_domain)),
-        size=alt.Size(
-            "qval_combined:Q",
-            title="max(qval1, qval2)",
-            scale=alt.Scale(range=[30, 1]),
-        ),
-        tooltip=[
-            "ext_gene",
-            "diffexp",
-            "mean_methylation_difference",
-            "qval_combined",
-            "qval_diffexp",
-            "qval_dmr",
-        ],
-        color=color,
-        opacity=alt.Opacity(
-            "qval_combined:Q",
-            scale=alt.Scale(range=[1, 0.1]),
-            title="max(qval1, qval2)",
-        ),
-    )
-    .add_params(layer_select, qval_slider)
-)
-
-
-chart.save(snakemake.output[1])
-
-diffexp_min, diffexp_max, meth_diff_min, meth_diff_max = common_df.select(
-    pl.col("diffexp").min().alias("x_min"),
-    pl.col("diffexp").max().alias("x_max"),
-    pl.col("mean_methylation_difference").min().alias("y_min"),
-    pl.col("mean_methylation_difference").max().alias("y_max"),
-).row(0)
-# The values should be symmetric around zero
-(diffexp_min, diffexp_max) = (
-    -max(abs(diffexp_min), abs(diffexp_max)),
-    max(abs(diffexp_min), abs(diffexp_max)),
-)
-(meth_diff_min, meth_diff_max) = (
-    -max(abs(meth_diff_min), abs(meth_diff_max)),
-    max(abs(meth_diff_min), abs(meth_diff_max)),
-)
-meth_diff_max_scaled, meth_diff_min_scaled = (
-    meth_diff_max * diffexp_max,
-    meth_diff_min * diffexp_max,
-)
-
-max_dist = ((diffexp_max) ** 2 + meth_diff_max_scaled**2) ** 0.5
-
-# Create table
-common_df = (
-    common_df
-    # common_df.filter(pl.col("qval_combined") <= 0.5)
-    # .with_columns(
-    #     (pl.col("mean_methylation_difference") * pl.col("diffexp")).alias(
-    #         "methylation_diff_x_diffexp"
-    #     )
-    # )
-    .with_columns(
-        (pl.col("mean_methylation_difference") * diffexp_max).alias(
-            "mean_methylation_difference_scaled"
-        )
-    )
-    .with_columns(
-        (
-            (
-                (pl.col("diffexp") - diffexp_min) ** 2
-                + (pl.col("mean_methylation_difference_scaled") - meth_diff_max_scaled)
-                ** 2
-            ).sqrt()
-        ).alias("dist_top_left"),
-        (
-            (
-                (pl.col("diffexp") - diffexp_max) ** 2
-                + (pl.col("mean_methylation_difference_scaled") - meth_diff_min_scaled)
-                ** 2
-            ).sqrt()
-        ).alias("dist_bottom_right"),
-    )
-    .with_columns(
-        pl.when(pl.col("dist_top_left") < pl.col("dist_bottom_right"))
-        .then(max_dist - pl.col("dist_top_left"))
-        .otherwise(-max_dist + pl.col("dist_bottom_right"))
-        .alias("ranked_meth_diffexp")
-    )
-    # .with_columns(
-    #     pl.when(
-    #         (pl.col("mean_methylation_difference").sign() == pl.col("diffexp").sign())
-    #     )
-    #     .then(pl.col("methylation_diff_x_diffexp") * 0.5)
-    #     .when(pl.col("mean_methylation_difference").sign() >= 0)
-    #     .then(pl.col("methylation_diff_x_diffexp") * -1)
-    #     .otherwise(pl.col("methylation_diff_x_diffexp"))
-    #     .alias("ranked_meth_diffexp")
-    # )
-    .sort(pl.col("ranked_meth_diffexp").abs(), descending=True)
-    .select(
-        [
-            "ext_gene",
-            "ens_gene",
-            "germ_layer",
-            "qval_diffexp",
-            "qval_dmr",
-            "qval_combined",
-            "pval_dmr",
-            "pval_diffexp",
-            "diffexp",
-            "diffexp_se",
-            "mean_methylation_difference",
-            # "methylation_diff_x_diffexp",
-            "ranked_meth_diffexp",
-        ]
-    )
-    .with_row_count("row_id")
-)
-
-print(common_df.head(6))
-common_df.write_csv(snakemake.output[0], separator="\t")
+combined_df.select(
+    "ext_gene",
+    "ens_gene",
+    "germ_layer",
+    "qval_dmr",
+    "diffexp",
+    "diffexp_se",
+    "qval_diffexp",
+    "qval_combined",
+    "mean_methylation_difference",
+).with_row_index("row_id").write_csv(snakemake.output.tsv, separator="\t")
